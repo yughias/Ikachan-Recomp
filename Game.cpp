@@ -140,7 +140,6 @@ SDL_bool Game(SDL_Window* hWnd)
 	sprintf(path, "%s", "Event.ptx");
 	if (!ReadEventScript(path, &event_scr))
 		return SDL_TRUE;
-	DebugPutText((char*)event_scr.data);
 
 	sprintf(path, "%s", "Pbm/Map1.pbm");
 	if (!LoadMapData(path, &map))

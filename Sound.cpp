@@ -153,6 +153,119 @@ static Mix_Chunk* ResampleChunk(const Mix_Chunk* src, int orig_hz, int target_hz
 }
 
 // -----------------------------------------------------------------------
+// Helper: Convert 8-bit mono PCM to a chunk in the mixer's native format.
+// All the game's sounds are 8-bit mono, and SDL's own floating point sinc
+// resampler took most of the loading time. This is a 4-tap cubic one in
+// integer math. Returns NULL if the mixer isn't running in 16-bit stereo.
+// -----------------------------------------------------------------------
+#define CUBIC_PHASES 256
+
+static Mix_Chunk* ConvertPcm8Mono(const Uint8* pcm, int frames, int src_hz)
+{
+    int device_hz, device_channels;
+    Uint16 device_format;
+    if (!pcm || frames <= 0 || src_hz <= 0)
+        return NULL;
+    if (!Mix_QuerySpec(&device_hz, &device_format, &device_channels) ||
+        device_format != AUDIO_S16SYS || device_channels != 2)
+        return NULL;
+
+    // Catmull-Rom weights, scaled so that they always add up to 256:
+    // an 8-bit sample times 256 is a 16-bit one
+    static Sint16 weights[CUBIC_PHASES][4];
+    static bool weights_ready = false;
+    if (!weights_ready)
+    {
+        for (int i = 0; i < CUBIC_PHASES; i++)
+        {
+            float t = (float)i / CUBIC_PHASES;
+            int w0 = (int)floorf(128.0f * (-t + 2.0f * t * t - t * t * t) + 0.5f);
+            int w2 = (int)floorf(128.0f * (t + 4.0f * t * t - 3.0f * t * t * t) + 0.5f);
+            int w3 = (int)floorf(128.0f * (-t * t + t * t * t) + 0.5f);
+            weights[i][0] = (Sint16)w0;
+            weights[i][1] = (Sint16)(256 - w0 - w2 - w3);
+            weights[i][2] = (Sint16)w2;
+            weights[i][3] = (Sint16)w3;
+        }
+        weights_ready = true;
+    }
+
+    int new_frames = (int)(((int64_t)frames * device_hz) / src_hz);
+    if (new_frames <= 0)
+        return NULL;
+
+    Mix_Chunk* chunk = (Mix_Chunk*)SDL_malloc(sizeof(Mix_Chunk));
+    if (!chunk)
+        return NULL;
+    chunk->allocated = 1;
+    chunk->volume = MIX_MAX_VOLUME;
+    chunk->alen = (Uint32)new_frames * 4;
+    chunk->abuf = (Uint8*)SDL_malloc(chunk->alen);
+    if (!chunk->abuf)
+    {
+        SDL_free(chunk);
+        return NULL;
+    }
+
+    Sint16* dst = (Sint16*)chunk->abuf;
+    const Uint32 step = (Uint32)(((int64_t)src_hz << 16) / device_hz);
+    const int step_int = (int)(step >> 16);
+    const Uint32 step_frac = step & 0xFFFF;
+    int idx = 0;
+    Uint32 frac = 0;
+
+    for (int i = 0; i < new_frames; i++)
+    {
+        const Sint16* w = weights[frac >> 8];
+        int s0, s1, s2, s3;
+        if (idx >= 1 && idx + 2 < frames)
+        {
+            s0 = pcm[idx - 1];
+            s1 = pcm[idx];
+            s2 = pcm[idx + 1];
+            s3 = pcm[idx + 2];
+        }
+        else
+        {
+            // Silence outside of the sound
+            s0 = (idx >= 1 && idx - 1 < frames) ? pcm[idx - 1] : 128;
+            s1 = (idx < frames) ? pcm[idx] : 128;
+            s2 = (idx + 1 < frames) ? pcm[idx + 1] : 128;
+            s3 = (idx + 2 < frames) ? pcm[idx + 2] : 128;
+        }
+
+        int sample = s0 * w[0] + s1 * w[1] + s2 * w[2] + s3 * w[3] - 32768;
+        if (sample < -32768) sample = -32768;
+        if (sample > 32767)  sample = 32767;
+        dst[0] = (Sint16)sample;
+        dst[1] = (Sint16)sample;
+        dst += 2;
+
+        frac += step_frac;
+        idx += step_int + (int)(frac >> 16);
+        frac &= 0xFFFF;
+    }
+
+    return chunk;
+}
+
+// Load a WAV file, falling back to SDL_mixer for anything that isn't 8-bit mono
+static Mix_Chunk* LoadWavFile(const char* path)
+{
+    SDL_AudioSpec spec;
+    Uint8* pcm = NULL;
+    Uint32 len = 0;
+    Mix_Chunk* chunk = NULL;
+    if (SDL_LoadWAV(path, &spec, &pcm, &len) != NULL)
+    {
+        if (spec.format == AUDIO_U8 && spec.channels == 1)
+            chunk = ConvertPcm8Mono(pcm, (int)len, spec.freq);
+        SDL_FreeWAV(pcm);
+    }
+    return chunk ? chunk : Mix_LoadWAV(path);
+}
+
+// -----------------------------------------------------------------------
 // Mapping from resource name to WAV file path inside Resource/
 // -----------------------------------------------------------------------
 static const char* ResNameToPath(const char* resname)
@@ -185,7 +298,7 @@ static Mix_Chunk* GetOrLoadWav(const char* resname)
     }
 
     const char* path = ResNameToPath(resname);
-    Mix_Chunk* chunk = Mix_LoadWAV(path);
+    Mix_Chunk* chunk = LoadWavFile(path);
     if (chunk == NULL)
     {
         fprintf(stderr, "Mix_LoadWAV(\"%s\") failed: %s\n", path, Mix_GetError());
@@ -586,9 +699,13 @@ SDL_bool MakePiyoPiyoSoundObject(char *wave, unsigned char *envelope, int octave
             wp_sub += freq;
         }
 
-        // Load into SDL_mixer safely via RWops (auto-converts to mixer native format)
-        SDL_RWops* rw = SDL_RWFromMem(wav, total_wav_len);
-        Mix_Chunk* chunk = Mix_LoadWAV_RW(rw, 1);
+        Mix_Chunk* chunk = ConvertPcm8Mono(wp, data_size, 22050);
+        if (chunk == NULL)
+        {
+            // Load into SDL_mixer safely via RWops (auto-converts to mixer native format)
+            SDL_RWops* rw = SDL_RWFromMem(wav, total_wav_len);
+            chunk = Mix_LoadWAV_RW(rw, 1);
+        }
         if (chunk == NULL)
         {
             fprintf(stderr, "MakePiyoPiyoSoundObject: Mix_LoadWAV_RW failed for note %d: %s\n", i, Mix_GetError());

@@ -52,7 +52,6 @@ void LoadPixelScript(PIX_SCR *ptx, char* path, char scale)
 
 	//Read script
 	ReadPixelScript(ptx, path);
-	DebugPutText(ptx->data);
 }
 
 int PixelScriptProc(PIX_SCR *ptx, PIYOPIYO_CONTROL *piyocont, SDL_bool ending)
