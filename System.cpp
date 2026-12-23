@@ -346,10 +346,9 @@ SDL_bool SystemTask()
 						}
 						gKey |= KEY_S;
 						break;
-					case 12: // Home button
-						gHomePressed = SDL_TRUE;
-						gQuit = SDL_TRUE;
-						return SDL_FALSE;
+					// Button 12 (Home) is ignored on purpose: it is not a key press, it stays set
+					// while the system's exit dialog is open. Quitting here closed the game behind
+					// the dialog. Choosing to exit there sends SDL_QUIT through the exit callback.
 				}
 #else
 				switch(e.jbutton.button){
