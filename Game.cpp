@@ -333,7 +333,7 @@ SDL_bool Game(SDL_Window* hWnd)
 			tick = SDL_GetTicks();
 			PiyoPiyoControl(&piyocont);
 			GetTrg();
-			CortBox(&grcFull, 0x000000);
+			//No need to clear the screen: PutBack always covers all of it
 			
 			//Update frame position
 			MoveFrame(&frame, npc, &map);

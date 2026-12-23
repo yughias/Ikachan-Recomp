@@ -223,6 +223,31 @@ void EndDirectDraw(SDL_Window* hWnd)
 	*/
 }
 
+//Check if a surface has any pixel matching its color key
+static bool HasTransparentPixels(SDL_Surface* surface)
+{
+	Uint32 key;
+	if (SDL_GetColorKey(surface, &key) != 0)
+		return false;
+
+	const int bpp = surface->format->BytesPerPixel;
+	const Uint32 mask = surface->format->Rmask | surface->format->Gmask | surface->format->Bmask;
+	if (bpp != 2 && bpp != 4)
+		return true;
+
+	for (int y = 0; y < surface->h; y++)
+	{
+		const Uint8* row = (const Uint8*)surface->pixels + y * surface->pitch;
+		for (int x = 0; x < surface->w; x++)
+		{
+			Uint32 pixel = (bpp == 2) ? ((const Uint16*)row)[x] : ((const Uint32*)row)[x];
+			if ((pixel & mask) == (key & mask))
+				return true;
+		}
+	}
+	return false;
+}
+
 //Surface creation
 SDL_bool MakeSurface_File(const char name[], int surf_no) //TODO: ASM accuracy
 {
@@ -243,8 +268,24 @@ SDL_bool MakeSurface_File(const char name[], int surf_no) //TODO: ASM accuracy
 		return SDL_FALSE;
 	}
 
+	SDL_SetColorKey(loaded, SDL_TRUE, SDL_MapRGB(loaded->format, 0, 0, 0));
+
+	//Convert to the screen format and RLE encode: opaque runs become plain copies and
+	//transparent ones are skipped, instead of a palette lookup and key test per pixel
+	if (sdlMainSurface)
+	{
+		SDL_Surface* converted = SDL_ConvertSurface(loaded, sdlMainSurface->format, 0);
+		if (converted)
+		{
+			SDL_FreeSurface(loaded);
+			loaded = converted;
+			if (HasTransparentPixels(loaded))
+				SDL_SetSurfaceRLE(loaded, 1);
+			else
+				SDL_SetColorKey(loaded, SDL_FALSE, 0);
+		}
+	}
 	surf[surf_no] = loaded;
-	SDL_SetColorKey(surf[surf_no], SDL_TRUE, SDL_MapRGB(surf[surf_no]->format, 0, 0, 0));
 
 	printf("loaded %s in %d\n", path, surf_no);
 

@@ -16,6 +16,7 @@ static bool gBtnStart = false;
 
 #if defined(__psp__) || defined(PSP)
 #include <pspkernel.h>
+#include <psppower.h>
 PSP_HEAP_SIZE_KB(-1024);
 #endif
 
@@ -49,6 +50,11 @@ int Random(int min, int max)
 
 int main(int argc, char** argv)
 {
+#if defined(__psp__) || defined(PSP)
+	//Homebrew starts at 222 MHz: run at full speed, software blitting needs it
+	scePowerSetClockFrequency(333, 333, 166);
+#endif
+
 	SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK | SDL_INIT_AUDIO);
 	if (SDL_NumJoysticks() > 0 && !SDL_IsGameController(0))
 	{
@@ -105,8 +111,6 @@ int main(int argc, char** argv)
 	//Create window (full screen or windowed)
 	SDL_Window* hWnd;
 	//HMENU hMenu;
-
-	SDL_SetHint(SDL_HINT_RENDER_VSYNC, "1");
 
 	int winW = SURFACE_WIDTH;
 	int winH = SURFACE_HEIGHT;

@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.13)
 project(ikachan C CXX)
 
+# Without a build type the compiler does not optimize at all
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
